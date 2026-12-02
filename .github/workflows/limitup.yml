@@ -64,4 +64,4 @@ jobs:
           git add data/
           git diff --cached --quiet && exit 0
           git commit -m "limitup: $(TZ=Asia/Shanghai date +%F)"
-          git pull --rebase && git push
+          git status --short | head -20; git pull --rebase --autostash && git push

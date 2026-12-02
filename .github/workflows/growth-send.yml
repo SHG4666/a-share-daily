@@ -54,4 +54,4 @@ jobs:
           git add data/growth/
           git diff --cached --quiet && exit 0
           git commit -m "growth sent: $(TZ=Asia/Shanghai date +%F)"
-          git pull --rebase && git push
+          git status --short | head -20; git pull --rebase --autostash && git push
