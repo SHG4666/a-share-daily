@@ -337,6 +337,13 @@ def main():
     if os.getenv("FORCE_RUN") != "1" and FLAG.exists() and FLAG.read_text().strip() == day.isoformat():
         print(f"{day} 涨停复盘已发过，跳过"); return
     print("涨停复盘日期", day, f"（{why}）")
+    # 每日推荐（main.py）已停用，这里顺手把当天快照追加进历史缓存，保证连板高度计算不断档
+    try:
+        store = histstore.Store().load()
+        store.append_snapshot(data.get_spot(), day)
+        store.save()
+    except Exception as e:  # noqa: BLE001
+        print("历史缓存追加失败:", e)
 
     P = em_pools(day)
     src = "东方财富涨停池"
@@ -374,6 +381,8 @@ def main():
     # 涨停系策略回测结果
     bt_line = None
     try:
+        if os.getenv("SHOW_BACKTEST") != "1":  # 夜间回测已停用，结果不再更新，默认不显示
+            raise RuntimeError("回测已停用")
         import backtest
         bt = backtest.load_prior()
         rand = bt.get("随机基准", {}).get("mean5")
@@ -470,6 +479,15 @@ def main():
     out = out.drop_duplicates("date", keep="last").sort_values("date")
     out.to_csv(HIST, index=False)
     FLAG.write_text(day.isoformat())
+    # 夜间 ztstats.py 已停用，由这里记录涨停事件，供“本周/本月涨停次数榜”使用
+    try:
+        ev_path = data.DATA_DIR / "zt_events.csv"
+        ev = pd.read_csv(ev_path, dtype={"code": str}) if ev_path.exists() else pd.DataFrame(columns=["date", "code", "name", "board"])
+        new_ev = pd.DataFrame({"date": day.isoformat(), "code": zt["代码"], "name": zt["名称"], "board": zt["连板"].astype(int)})
+        ev = pd.concat([ev[ev["date"] != day.isoformat()], new_ev], ignore_index=True)
+        ev.to_csv(ev_path, index=False)
+    except Exception as e:  # noqa: BLE001
+        print("涨停事件记录失败:", e)
 
 
 if __name__ == "__main__":

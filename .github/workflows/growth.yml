@@ -1,0 +1,63 @@
+name: 每周成长股精选·候选筛选
+
+# 主流程：Claude 每周定时任务提交 data/growth/request.txt → 本工作流全市场初筛，候选写入 data/growth/candidates/
+#        → Claude 挑 10 只写理由提交到 data/growth/picks/ → growth-send.yml 推送飞书。
+# 兜底：每周一上午检查，本周还没推送过就按分数自动选 10 只直接推送。
+on:
+  push:
+    branches: [main]
+    paths: ["data/growth/request.txt"]
+  schedule:
+    - cron: "17 1 * * 1"   # 北京时间周一 09:17 兜底
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "prepare：只生成候选；auto：自动挑选并推送"
+        type: choice
+        options: [prepare, auto]
+        default: prepare
+      dry_run:
+        description: "只打印不推送"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: a-share-growth
+  cancel-in-progress: false
+
+jobs:
+  screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: 全市场初筛
+        run: |
+          mkdir -p data/growth
+          set -o pipefail
+          python growth.py 2>&1 | tee data/growth/last_log.txt
+        env:
+          MODE: ${{ github.event_name == 'schedule' && 'auto' || github.event.inputs.mode || 'prepare' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '0' }}
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          FEISHU_SECRET: ${{ secrets.FEISHU_SECRET }}
+          SPOT_SOURCE: tencent
+          PYTHONUNBUFFERED: "1"
+          TZ: Asia/Shanghai
+      - name: 保存结果（失败也保存日志）
+        if: always() && github.event.inputs.dry_run != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/growth/
+          git diff --cached --quiet && exit 0
+          git commit -m "growth: $(TZ=Asia/Shanghai date +%F)"
+          git pull --rebase && git push

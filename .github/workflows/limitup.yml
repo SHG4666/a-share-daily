@@ -1,0 +1,67 @@
+name: 每日涨停复盘
+
+# 每个交易日收盘后推送「⚡ 涨停复盘」卡片；GitHub 定时可能延迟，留两个时间点，当天已发会自动跳过
+on:
+  schedule:
+    - cron: "13 9 * * 1-5"   # 北京 17:13
+    - cron: "37 13 * * 1-5"  # 北京 21:37 兜底
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "非交易日也强制运行 / 忽略今天已发"
+        type: boolean
+        default: false
+      dry_run:
+        description: "只打印卡片，不推送飞书、不写数据"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: a-share-daily
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: 恢复历史行情缓存
+        uses: actions/cache/restore@v4
+        with:
+          path: cache
+          key: hist-${{ github.run_id }}
+          restore-keys: hist-
+      - run: python limitup.py
+        env:
+          FEISHU_WEBHOOK: ${{ secrets.FEISHU_WEBHOOK }}
+          FEISHU_SECRET: ${{ secrets.FEISHU_SECRET }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FORCE_RUN: ${{ github.event.inputs.force == 'true' && '1' || '0' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && '1' || '0' }}
+          SPOT_SOURCE: tencent
+          PYTHONUNBUFFERED: "1"
+          TZ: Asia/Shanghai
+      - name: 保存历史行情缓存
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: cache
+          key: hist-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: 保存数据
+        if: github.event.inputs.dry_run != 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          git diff --cached --quiet && exit 0
+          git commit -m "limitup: $(TZ=Asia/Shanghai date +%F)"
+          git pull --rebase && git push
